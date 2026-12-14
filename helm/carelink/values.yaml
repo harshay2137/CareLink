@@ -1,0 +1,61 @@
+# Image repositories and tags are written by the GitHub Actions CD pipeline.
+# While a tag is empty the matching Deployment runs 0 replicas, so the first
+# Argo CD sync works before any image has been built.
+# Filled in by Terraform through the Argo CD Application (see infra/terraform/platform.tf)
+aws:
+  region: ""
+  phiBucket: "" # private, KMS-encrypted S3 bucket for images
+
+backend:
+  serviceAccountName: carelink-backend # gets S3/KMS access through EKS Pod Identity
+  sessionTtlMinutes: 30 # automatic logoff
+  image:
+    repository: ""
+    tag: ""
+  replicas: 1 # Socket.io keeps online users in memory; scale out only after adding the Redis adapter
+  port: 5001
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+frontend:
+  image:
+    repository: ""
+    tag: ""
+  replicas: 2
+  port: 8080
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+
+mongodb:
+  image: mongo:7.0
+  storageClass: gp3-phi # KMS-encrypted with the PHI key, backed up nightly by AWS Backup
+  storage: 5Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+# Secrets come from AWS Secrets Manager through External Secrets Operator
+externalSecret:
+  secretStore: aws-secrets-manager
+  remoteKey: carelink/dev/backend # = terraform output backend_secret_name
+  refreshInterval: 1h
+
+ingress:
+  enabled: true
+  # Optional custom domain, e.g. chat.example.com (leave empty to use the ALB DNS name)
+  host: ""
+  # ACM certificate ARN. When set, the ALB serves HTTPS (TLS 1.2+) and redirects HTTP to HTTPS.
+  # Required before any real patient data is used: PHI must be encrypted in transit.
+  certificateArn: ""
+  # AWS WAF web ACL (set by Terraform)
+  wafAclArn: ""
+
+networkPolicy:
+  enabled: true
