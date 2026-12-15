@@ -29,11 +29,12 @@ jobs:
     name: Build, scan & push ${{ matrix.service }}
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false # let each image finish, so one failure does not hide the other
+      fail-fast: false # let each image finish, so one failure doesn't hide the other's result
       matrix:
         service: [backend, frontend]
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      registry: ${{ steps.ecr.outputs.registry }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -79,23 +80,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, to compare this commit with the latest main
 
-      - name: Update helm/carelink/values.yaml
+      - name: Update image tags in helm/carelink/values.yaml and push
         env:
           TAG: ${{ needs.build-push.outputs.tag }}
         run: |
-          # yq is preinstalled on GitHub's Ubuntu runners
-          yq -i '
-            .backend.image.tag         = strenv(TAG)                            |
-            .frontend.image.tag        = strenv(TAG)
-          ' helm/carelink/values.yaml
-          git diff
-
-      - name: Commit and push
-        run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add helm/carelink/values.yaml
-          git commit -m "chore(deploy): carelink ${{ needs.build-push.outputs.tag }}" || { echo "No changes"; exit 0; }
-          git pull --rebase origin main
-          git push origin HEAD:main
+          git fetch origin main
+
+          # If a newer commit on main already changed the app, its own CD run will
+          # deploy it. Don't roll the cluster back to this older version.
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- backend frontend .github/workflows/cd.yml; then
+            echo "A newer app change is on main; its CD run will deploy it. Skipping tag update."
+            exit 0
+          fi
+
+          # Write the tags on top of the latest main; retry if someone pushed in between.
+          for attempt in 1 2 3; do
+            git reset --hard origin/main
+            # yq is preinstalled on GitHub's Ubuntu runners
+            yq -i '
+              .backend.image.tag  = strenv(TAG) |
+              .frontend.image.tag = strenv(TAG)
+            ' helm/carelink/values.yaml
+            git add helm/carelink/values.yaml
+            git commit -m "chore(deploy): carelink $TAG" || { echo "Tags already up to date"; exit 0; }
+            if git push origin HEAD:main; then
+              echo "Deployed tag $TAG"
+              exit 0
+            fi
+            echo "main moved while pushing (attempt $attempt); retrying..."
+            sleep $((attempt * 5))
+            git fetch origin main
+          done
+          echo "Could not push the new tags after 3 attempts"
+          exit 1
