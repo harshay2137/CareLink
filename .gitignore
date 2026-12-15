@@ -37,3 +37,23 @@ crash.log
 # Terraform saved plans (contain state, incl. secrets)
 tfplan
 *.tfplan
+
+# Credentials and keys - never commit
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+.aws/
+credentials
+kubeconfig
+*.kubeconfig
+terraform.tfvars
+*.auto.tfvars
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.tfstate.lock.info

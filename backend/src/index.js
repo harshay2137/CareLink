@@ -4,8 +4,6 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 
-import path from "path";
-
 import { connectDB } from "./lib/db.js";
 
 import authRoutes from "./routes/auth.route.js";
@@ -17,7 +15,6 @@ import { app, server } from "./lib/socket.js";
 dotenv.config();
 
 const PORT = process.env.PORT;
-const __dirname = path.resolve();
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1); // behind the AWS ALB: use X-Forwarded-For for the client IP
@@ -49,13 +46,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/health", healthRoutes);
 
-if (process.env.NODE_ENV === "production") {
-  app.use(express.static(path.join(__dirname, "../frontend/dist")));
-
-  app.get("*", (req, res) => {
-    res.sendFile(path.join(__dirname, "../frontend", "dist", "index.html"));
-  });
-}
+// The frontend is served by its own nginx container, so the API only answers /api, /socket.io and /health.
+app.use((req, res) => res.status(404).json({ message: "Not found" }));
 
 server.listen(PORT, () => {
   console.log("server is running on PORT:" + PORT);
