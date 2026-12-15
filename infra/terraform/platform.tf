@@ -161,7 +161,7 @@ resource "helm_release" "argocd_apps" {
               }
               config = {
                 # Only the application namespace: these logs contain the PHI audit trail
-                inputs = <<-EOT
+                inputs  = <<-EOT
                   [INPUT]
                       Name tail
                       Path /var/log/containers/*_${local.app_namespace}_*.log
