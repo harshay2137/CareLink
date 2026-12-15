@@ -33,3 +33,7 @@ dist-ssr
 backend.hcl
 crash.log
 .env
+
+# Terraform saved plans (contain state, incl. secrets)
+tfplan
+*.tfplan

@@ -10,6 +10,12 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=5001
 
+# The app runs with `node` only. Remove the package managers that ship in the
+# base image: less to patch, and an attacker gets fewer tools if they break in.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 # Numeric non-root user, so Kubernetes can verify runAsNonRoot
 RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 

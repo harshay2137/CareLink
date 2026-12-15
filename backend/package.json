@@ -21,7 +21,7 @@
     "express": "^4.21.1",
     "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.8.1",
+    "mongoose": "^9.13.5",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {

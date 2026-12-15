@@ -103,7 +103,7 @@ export const updateProfile = async (req, res) => {
     }
 
     const key = await uploadImage(profilePic, `profile-pics/${userId}`);
-    const updatedUser = await User.findByIdAndUpdate(userId, { profilePic: key }, { new: true });
+    const updatedUser = await User.findByIdAndUpdate(userId, { profilePic: key }, { returnDocument: "after" });
     audit(req, "profile.update", { targetId: userId });
 
     res.status(200).json(await presentUser(updatedUser));
