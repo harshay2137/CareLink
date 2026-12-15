@@ -34,7 +34,6 @@ jobs:
         service: [backend, frontend]
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
-      registry: ${{ steps.ecr.outputs.registry }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -83,14 +82,11 @@ jobs:
 
       - name: Update helm/carelink/values.yaml
         env:
-          REGISTRY: ${{ needs.build-push.outputs.registry }}
           TAG: ${{ needs.build-push.outputs.tag }}
         run: |
           # yq is preinstalled on GitHub's Ubuntu runners
           yq -i '
-            .backend.image.repository  = strenv(REGISTRY) + "/carelink-backend"  |
             .backend.image.tag         = strenv(TAG)                            |
-            .frontend.image.repository = strenv(REGISTRY) + "/carelink-frontend" |
             .frontend.image.tag        = strenv(TAG)
           ' helm/carelink/values.yaml
           git diff

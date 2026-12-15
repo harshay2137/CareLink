@@ -9,7 +9,7 @@ backend:
   serviceAccountName: carelink-backend # gets S3/KMS access through EKS Pod Identity
   sessionTtlMinutes: 30 # automatic logoff
   image:
-    repository: "578133113275.dkr.ecr.ap-south-1.amazonaws.com/carelink-backend"
+    repository: ""
     tag: "d53d2d3"
   replicas: 1 # Socket.io keeps online users in memory; scale out only after adding the Redis adapter
   port: 5001
@@ -18,7 +18,7 @@ backend:
     limits: {memory: 256Mi}
 frontend:
   image:
-    repository: "578133113275.dkr.ecr.ap-south-1.amazonaws.com/carelink-frontend"
+    repository: ""
     tag: "d53d2d3"
   replicas: 2
   port: 8080

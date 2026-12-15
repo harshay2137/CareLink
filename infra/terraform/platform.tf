@@ -128,6 +128,10 @@ resource "helm_release" "argocd_apps" {
               }
               backend = {
                 serviceAccountName = "${var.project}-backend"
+                image              = { repository = aws_ecr_repository.this["carelink-backend"].repository_url }
+              }
+              frontend = {
+                image = { repository = aws_ecr_repository.this["carelink-frontend"].repository_url }
               }
               externalSecret = {
                 remoteKey = aws_secretsmanager_secret.backend.name
