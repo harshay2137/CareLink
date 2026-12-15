@@ -1,17 +1,10 @@
-# CareLink: HIPAA-aligned patient–doctor messaging on Amazon EKS
+# CareLink: patient–doctor messaging on Amazon EKS
 
-**CareLink** is a secure, real-time messaging app for healthcare. Patients message their doctors, share photos of symptoms and follow up after visits. Doctors talk to their patients and consult colleagues.
+CareLink is a real-time messaging app for healthcare. Patients send messages and photos to their doctors, and doctors reply to patients or ask colleagues for advice.
 
-The project is a **healthcare cloud platform** built the way hospitals and health-tech companies run patient data on AWS:
+The repository also holds the AWS platform the app runs on. Patient data is encrypted with a customer-managed KMS key. Each time someone opens or sends a message, the backend writes an audit record, and the records are kept for 6 years. The patient database is backed up every night, and AWS WAF and GuardDuty watch the traffic. Git holds no passwords, AWS keys or account IDs.
 
-- Patient data (PHI) is encrypted everywhere with a customer-managed KMS key.
-- Every access to a patient conversation is written to an audit trail that is kept for 6 years.
-- Nightly backups of the patient database are encrypted.
-- AWS WAF and GuardDuty protect the app and detect threats.
-- Sessions log out automatically and access is limited by role.
-- There are no passwords or AWS keys in Git, in GitHub or in the code.
-
-Terraform builds the infrastructure. GitHub Actions builds, scans and ships the app. Argo CD deploys everything from Git.
+Terraform creates the infrastructure. GitHub Actions builds and scans the container images, and Argo CD deploys them from Git.
 
 ![Terraform](https://img.shields.io/badge/Terraform-7B42BC?style=for-the-badge&logo=terraform&logoColor=white)
 ![AWS](https://img.shields.io/badge/AWS-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)
@@ -19,24 +12,44 @@ Terraform builds the infrastructure. GitHub Actions builds, scans and ships the 
 ![Argo CD](https://img.shields.io/badge/Argo%20CD-EF7B4D?style=for-the-badge&logo=argo&logoColor=white)
 ![Helm](https://img.shields.io/badge/Helm-0F1689?style=for-the-badge&logo=helm&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
+![Trivy](https://img.shields.io/badge/Trivy-1904DA?style=for-the-badge)
 ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?style=for-the-badge&logo=prometheus&logoColor=white)
 ![HIPAA aligned](https://img.shields.io/badge/HIPAA-aligned-2E7D32?style=for-the-badge)
 
-> **Compliance note:** this project implements the HIPAA Security Rule's *technical* safeguards. Being HIPAA compliant also requires a signed AWS Business Associate Addendum, policies, risk assessments and training. See [docs/COMPLIANCE.md](docs/COMPLIANCE.md) for the full control mapping and the remaining gaps. Use **demo data only** unless those are in place.
+> The project covers the technical safeguards of the HIPAA Security Rule. A real deployment would also need a signed AWS Business Associate Addendum, HTTPS on its own domain, written policies and staff training. [docs/COMPLIANCE.md](docs/COMPLIANCE.md) maps each safeguard to the code. Use test data only.
 
 ---
 
-## Healthcare features
+## Contents
 
-| Feature | Why it matters in healthcare |
+- [Screenshots](#screenshots)
+- [Architecture](#architecture)
+- [Features](#features)
+- [Tech stack](#tech-stack)
+- [Repository layout](#repository-layout)
+- [What you must change to deploy it yourself](#what-you-must-change-to-deploy-it-yourself)
+- [Step-by-step deployment](#step-by-step-deployment)
+- [Destroying everything](#destroying-everything)
+
+---
+
+## Screenshots
+
+| Patient view: only doctors are listed | Doctor view: patients and colleagues |
 |---|---|
-| **Patient and doctor roles** | Patients can only see and message doctors. Doctors see patients and colleagues. Enforced on the server for every request. |
-| **Verified doctor sign-up** | Registering as a doctor needs a clinic invite code. Terraform generates it and stores it in AWS Secrets Manager. |
-| **PHI audit trail** | Every login, logout, conversation opened, message sent and denied access is logged as JSON: who, whom, when, IP address and result. Message text is never logged. |
-| **Automatic logoff** | Sessions end after 30 minutes; the browser goes back to the login page. |
-| **Private photo storage** | Images go to a private, KMS-encrypted S3 bucket in *your* AWS account, not a third-party image service. The browser only gets links that expire after 15 minutes. |
-| **Secure real-time chat** | WebSocket connections are authenticated with the session cookie. (The original app trusted a user ID sent by the browser, so anyone could read other people's messages.) |
-| **Brute-force protection** | Login rate limits in the app, plus a WAF rate limit on the load balancer. |
+| ![Patient view](docs/images/patient-view.png) | ![Doctor view](docs/images/doctor-view.png) |
+
+HTML typed into a message is displayed as text and never runs:
+
+![Message with HTML shown as plain text](docs/images/chat-xss-escaped.png)
+
+Argo CD with all 6 applications synced and healthy:
+
+![Argo CD applications](docs/images/argocd.png)
+
+Grafana showing the cluster (3 nodes, 46 pods):
+
+![Grafana dashboard](docs/images/grafana.png)
 
 ---
 
@@ -47,36 +60,35 @@ flowchart LR
     dev([Developer]) -- git push --> gh[GitHub repo]
 
     subgraph cicd [GitHub Actions]
-        ci[CI on pull requests<br/>build · Trivy image, secret and IaC scans<br/>terraform validate · helm lint]
-        cd[CD on main<br/>build · scan · push<br/>commit new image tag]
+        ci[CI on pull requests<br/>build · Trivy image, secret and IaC scans<br/>terraform fmt/validate · helm lint]
+        cd[CD on main<br/>build · Trivy scan · push<br/>commit new image tags]
     end
     gh --> ci
     gh --> cd
     cd -- OIDC, no stored keys --> ecr[(Amazon ECR<br/>KMS)]
-    cd -- updates values.yaml --> gh
+    cd -- updates image tags --> gh
 
-    users([Patients & doctors]) -- HTTPS --> waf[AWS WAF]
+    users([Patients & doctors]) --> waf[AWS WAF]
 
-    subgraph AWS [AWS ap-south-1 · data stays in India]
+    subgraph AWS [AWS ap-south-1]
         waf --> alb[Application Load Balancer]
         subgraph VPC [VPC · 3 AZs · flow logs]
             subgraph EKS [Amazon EKS · Secrets encrypted with KMS]
                 argo[Argo CD]
                 fe[Frontend<br/>React + nginx]
-                be[Backend<br/>Node.js + Socket.io<br/>RBAC · audit log]
+                be[Backend<br/>Node.js + Socket.io<br/>roles · audit log]
                 db[(MongoDB<br/>EBS gp3 · KMS)]
                 fb[Fluent Bit]
                 eso[External Secrets]
                 mon[Prometheus + Grafana]
             end
         end
-        s3[(S3 PHI bucket<br/>KMS · versioned · private)]
+        s3[(S3 PHI bucket<br/>KMS · private)]
         sm[(Secrets Manager<br/>KMS)]
-        cw[(CloudWatch Logs<br/>audit trail · 6 years · KMS)]
-        trail[CloudTrail<br/>incl. S3 data events]
-        bk[AWS Backup<br/>daily · 35 days]
-        gd[GuardDuty<br/>EKS audit + runtime]
-        kms{{KMS customer key}}
+        cw[(CloudWatch Logs<br/>audit trail · 6 years)]
+        trail[CloudTrail]
+        bk[AWS Backup<br/>daily]
+        gd[GuardDuty]
     end
 
     alb -- / --> fe
@@ -87,31 +99,53 @@ flowchart LR
     fb --> cw
     bk -. snapshots .-> db
     argo -- watches Git --> gh
-    kms -. encrypts .-> s3 & sm & cw & db
 ```
 
 ### How a code change reaches production
 
-1. You push a change to `backend/` or `frontend/` on `main`.
-2. The **CD workflow** logs in to AWS with GitHub OIDC (a short-lived token, no stored keys). It builds both images and scans them with Trivy; a CRITICAL vulnerability stops the release. Then it pushes them to ECR, tagged with the commit SHA.
-3. The workflow commits the new tag to `helm/carelink/values.yaml`.
-4. **Argo CD** sees the commit and runs a rolling update. Every change to production is a reviewed Git commit, so there's a complete change history, and a rollback is a `git revert`.
+1. A change to `backend/` or `frontend/` lands on `main`.
+2. The CD workflow logs in to AWS with a short-lived GitHub OIDC token. It builds both images and scans them with Trivy, and stops if it finds a CRITICAL vulnerability. Then it pushes the images to ECR, tagged with the commit SHA.
+3. CD writes the new image tags to `helm/carelink/values.yaml` and commits them. If a newer change is already on `main`, it skips the commit; if someone pushes at the same moment, it rebases and tries again.
+4. Argo CD notices the commit and replaces the pods one by one, so the app stays up. To roll back, revert the commit.
+
+Terraform gives Argo CD the ECR repository addresses inside AWS. Those addresses contain the AWS account ID, so this keeps the ID out of Git.
 
 ---
 
-## What this project shows
+## Features
 
-| Area | What's used |
+### Healthcare app
+
+| Feature | Details |
 |---|---|
-| Infrastructure as Code | Terraform with community modules (VPC, EKS, Pod Identity); S3 remote state with native locking |
-| Healthcare security | KMS customer key for all PHI; CloudTrail with S3 data events and log validation; VPC flow logs; AWS WAF; GuardDuty (EKS audit logs + runtime monitoring); AWS Backup; 6-year log retention; security alerts to SNS/email |
-| Networking | VPC across 3 AZs, private node subnets, public ALB subnets, NAT gateway, default-deny NetworkPolicies |
-| Kubernetes | EKS 1.36, managed node group (AL2023, Spot), VPC CNI with network policies, EBS CSI, metrics-server, Pod Identity |
-| GitOps | Argo CD "app of apps", auto-sync, self-heal, prune |
-| CI/CD | GitHub Actions: build, Trivy (images, secrets, IaC), push to ECR, GitOps commit; actions pinned to commit SHAs; Dependabot |
-| Secrets | AWS Secrets Manager + External Secrets Operator; nothing secret in Git |
-| Observability | Prometheus, Grafana, Alertmanager; application and audit logs in CloudWatch via Fluent Bit |
-| Resilience | HPA, PodDisruptionBudget, spread across zones, probes, nightly backups |
+| Patient and doctor roles | Patients can only see and message doctors. The server checks this on every request. |
+| Doctor sign-up | Registering as a doctor needs a clinic invite code, which is kept in AWS Secrets Manager. |
+| Audit trail | Logins, logouts, opened conversations, sent messages and refused requests are logged as JSON with the user, the other person, the time, the IP address and the result. Message text is not logged. |
+| Automatic logoff | Sessions end after 30 minutes. The limit is set in `values.yaml`. |
+| Photo storage | Images go to a private S3 bucket encrypted with KMS. The browser receives links that expire after 15 minutes. |
+| WebSocket login | Socket.io checks the session cookie. The original app trusted a user ID sent by the browser, which let anyone read other people's messages. |
+| Rate limits | Login and sign-up are rate-limited in the app, and WAF limits requests per IP. |
+
+### Platform
+
+| Area | Tools |
+|---|---|
+| Infrastructure as code | Terraform with the community VPC, EKS and Pod Identity modules; state in S3 with native locking |
+| Kubernetes | EKS 1.36, a managed Spot node group on AL2023, VPC CNI with network policies, EBS CSI, metrics-server |
+| GitOps | Argo CD "app of apps" with auto-sync, self-heal and prune |
+| CI/CD | GitHub Actions, OIDC login to AWS, Trivy scans of images, secrets and IaC, actions pinned to commit SHAs, Dependabot |
+| Secrets | AWS Secrets Manager, External Secrets Operator and EKS Pod Identity, with no access keys |
+| Security | KMS, CloudTrail with S3 data events, VPC flow logs, AWS WAF, GuardDuty, non-root containers, default-deny network policies |
+| Observability | Prometheus, Grafana and Alertmanager; app and audit logs sent to CloudWatch by Fluent Bit |
+| Resilience | Horizontal pod autoscaler, pod disruption budget, pods spread across zones, health probes, nightly AWS Backup |
+
+---
+
+## Tech stack
+
+App: React (Vite, Tailwind, DaisyUI, Zustand), Node.js 22 (Express, Socket.io, Mongoose 9), MongoDB 7, nginx on Alpine running as a non-root user.
+
+Platform: AWS (VPC, EKS, ECR, S3, KMS, Secrets Manager, WAF, CloudTrail, GuardDuty, Backup, CloudWatch), Terraform, Helm, Argo CD, GitHub Actions, Trivy, External Secrets, Fluent Bit, Prometheus, Grafana.
 
 ---
 
@@ -120,205 +154,192 @@ flowchart LR
 ```
 .
 ├── backend/                 Node.js API: roles, audit log, S3 storage, session timeout
-├── frontend/                React app (patient/doctor sign-up), unprivileged nginx
+├── frontend/                React app, served by Alpine nginx as a non-root user (uid 10101)
 ├── infra/
 │   ├── bootstrap/           S3 bucket for Terraform state (run once)
-│   └── terraform/
-│       ├── vpc.tf, eks.tf, ecr.tf, github-oidc.tf, platform.tf     core platform
-│       ├── kms.tf, phi-storage.tf, secrets.tf                         encryption and PHI storage
-│       ├── logging.tf, waf.tf, guardduty.tf, backup.tf                audit, protection, backup
+│   └── terraform/           VPC, EKS, ECR, OIDC, KMS, S3, Secrets, WAF, CloudTrail, GuardDuty, Backup, Argo CD
 ├── helm/carelink/           Helm chart for the app
-├── gitops/                  Argo CD apps: monitoring, external-secrets, platform config
+├── gitops/
+│   ├── apps/                Argo CD apps: monitoring, external-secrets, platform
+│   └── platform/            ClusterSecretStore (AWS Secrets Manager)
 ├── .github/workflows/       ci.yml (pull requests), cd.yml (deploy on main)
-├── scripts/                 get-urls.sh, destroy.sh
-└── docs/                    COMPLIANCE.md (HIPAA mapping), LOCAL-DEVELOPMENT.md
+├── scripts/                 get-urls.sh, destroy.sh (bash / Git Bash)
+└── docs/                    COMPLIANCE.md, LOCAL-DEVELOPMENT.md, images/
 ```
 
 ---
 
-## Cost: read this first
+## What you must change to deploy it yourself
 
-This runs real AWS resources. Approximate cost in **ap-south-1 (Mumbai)** while running:
+If you fork or clone this repo, these are the only places you need to edit.
 
-| Resource | Approx. per day |
+### Files in the repo
+
+| # | File | What to change |
+|---|---|---|
+| 1 | `infra/terraform/terraform.tfvars` (copy of `terraform.tfvars.example`, git-ignored) | `github_repo`: your `owner/repo`<br/>`gitops_repo_url`: your repo URL<br/>`api_allowed_cidrs`: your public IP followed by `/32`<br/>`alert_email`: your email<br/>`region`: only if you don't use `ap-south-1` |
+| 2 | `infra/terraform/backend.hcl` (copy of `backend.hcl.example`, git-ignored) | `bucket`: the bucket name printed by `infra/bootstrap` |
+| 3 | `infra/terraform/github-oidc.tf` | The `sub` value in the trust policy: your GitHub owner, owner ID, repo and repo ID (see below) |
+| 4 | `gitops/apps/platform.yaml` | `repoURL`: your repo URL |
+| 5 | `gitops/platform/cluster-secret-store.yaml` | `region`: only if you don't use `ap-south-1` |
+| 6 | `helm/carelink/values.yaml` | Optional: `ingress.host` and `ingress.certificateArn` for HTTPS on your own domain |
+
+#### The GitHub OIDC `sub` (item 3)
+
+GitHub's OIDC token now includes numeric IDs:
+
+```
+repo:<OWNER>@<OWNER_ID>/<REPO>@<REPO_ID>:ref:refs/heads/main
+```
+
+You can look up both IDs without logging in if the repo is public:
+
+```bash
+curl -s https://api.github.com/users/<OWNER>        | grep '"id"' | head -1   # OWNER_ID
+curl -s https://api.github.com/repos/<OWNER>/<REPO> | grep '"id"' | head -1   # REPO_ID
+```
+
+```powershell
+(Invoke-RestMethod https://api.github.com/users/<OWNER>).id
+(Invoke-RestMethod https://api.github.com/repos/<OWNER>/<REPO>).id
+```
+
+Then edit this line in `infra/terraform/github-oidc.tf`:
+
+```hcl
+values   = ["repo:<OWNER>@<OWNER_ID>/<REPO>@<REPO_ID>:ref:refs/heads/main"]
+```
+
+If the CD login still fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity", CloudTrail records the exact `sub` that GitHub sent:
+
+```powershell
+(aws cloudtrail lookup-events --region ap-south-1 --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity --max-results 3 --output json | ConvertFrom-Json).Events |
+  ForEach-Object { ($_.CloudTrailEvent | ConvertFrom-Json).userIdentity.userName }
+```
+
+Keep the project name `carelink`. The ECR repository names, the Helm chart path, the Kubernetes namespace and the workflows all use it, so renaming it means changing it in each of those places.
+
+### Settings on GitHub
+
+| Where | What |
 |---|---|
-| EKS control plane | $2.40 |
-| NAT gateway + data | $1.10–1.50 |
-| Application Load Balancer | $0.60 |
-| 3 × t3.medium Spot nodes | $0.90–1.30 |
-| AWS WAF (web ACL + 4 rules) | $0.30 |
-| KMS key, CloudTrail data events, flow logs, CloudWatch logs, Backup, EBS, Secrets Manager | $0.30–0.60 |
-| GuardDuty | free for 30 days, then usage-based |
-| **Total** | **≈ $6–7 per day** |
-
-**Build it, test it, record a demo, then run `scripts/destroy.sh`.** EKS is not in the Free Tier. Set an AWS Budget alert (e.g. $25) before you start.
-
----
-
-## Prerequisites
-
-- AWS account with admin access for the first build, and the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured
-- [Terraform](https://developer.hashicorp.com/terraform/install) ≥ 1.11 and [kubectl](https://kubernetes.io/docs/tasks/tools/)
-- This repo pushed to GitHub (public, so Argo CD can read it)
+| Settings → General → Danger Zone | Make the repo public. Argo CD reads it without logging in. For a private repo, give Argo CD a read-only token instead. |
+| Settings → Secrets and variables → Actions → Variables | `AWS_REGION` = `ap-south-1`<br/>`AWS_ROLE_ARN` = the output of `terraform output -raw github_actions_role_arn` |
+| Settings → Actions → General → Workflow permissions | Read and write, so CD can commit image tags |
+| Settings → Rules → Rulesets (recommended) | Protect `main` with "Restrict deletions" and "Block force pushes". Don't require pull requests or status checks on `main`, because that would block the CD bot's tag commits. |
 
 ---
 
 ## Step-by-step deployment
 
-### 1. Point the project at your repo
+The commands below are for PowerShell on Windows. On macOS or Linux, use `export` instead of `$env:`.
 
-If your repo isn't `harshay2137/CareLink`, change it in `infra/terraform/terraform.tfvars` and `gitops/apps/platform.yaml`. For another region, also change `gitops/platform/cluster-secret-store.yaml`. Push to `main`.
+### Prerequisites
 
-### 2. Create the Terraform state bucket (once)
+- An AWS account and an IAM user (for example `carelink-admin`) with AdministratorAccess and a CLI access key. Don't use the root account's keys.
+- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or newer, [kubectl](https://kubernetes.io/docs/tasks/tools/) and Git.
+- A working folder outside OneDrive or Dropbox, such as `C:\projects\CareLink`. File syncing can corrupt Terraform's files and would upload your settings.
 
-```bash
-cd infra/bootstrap && terraform init && terraform apply
+```powershell
+aws configure --profile carelink        # access key, secret, region ap-south-1, json
+$env:AWS_PROFILE = "carelink"           # run this in every new PowerShell window
+aws sts get-caller-identity
 ```
 
-### 3. Configure Terraform
+### 1. Terraform state bucket (once)
 
-```bash
-cd ../terraform
-cp backend.hcl.example backend.hcl             # bucket name from step 2
-cp terraform.tfvars.example terraform.tfvars   # set alert_email and api_allowed_cidrs
+```powershell
+cd infra\bootstrap
+terraform init
+terraform apply                          # prints state_bucket = "carelink-tfstate-..."
 ```
 
-If your account already has a GitHub OIDC provider, a CloudTrail trail or a GuardDuty detector, set `create_github_oidc_provider`, `enable_cloudtrail` or `enable_guardduty` to `false`.
+`infra\bootstrap\terraform.tfstate` is git-ignored. Keep a copy somewhere safe.
 
-### 4. Build the infrastructure (≈ 25 minutes)
+### 2. Configure
 
-```bash
-terraform init -backend-config=backend.hcl
-terraform plan -out tfplan
-terraform apply tfplan
+```powershell
+cd ..\terraform
+Copy-Item backend.hcl.example backend.hcl
+Copy-Item terraform.tfvars.example terraform.tfvars
+notepad backend.hcl          # set the bucket name
+notepad terraform.tfvars     # set the values listed above
 ```
 
-If you set `alert_email`, confirm the subscription email from AWS.
+Edit `github-oidc.tf` and `gitops/apps/platform.yaml` as well, push to GitHub and make the repo public.
 
-### 5. Connect kubectl
+### 3. Build the infrastructure (about 30 minutes)
 
-```bash
-$(terraform output -raw configure_kubectl)
-kubectl -n argocd get applications     # carelink, fluent-bit, monitoring, external-secrets, platform
+```powershell
+terraform init -backend-config="backend.hcl"
+terraform plan -out tfplan               # about 137 resources
+terraform apply "tfplan"
 ```
 
-The `carelink` Deployments show 0 replicas until the first images are built.
+AWS then sends a subscription email to `alert_email`. Confirm it to receive security alerts.
 
-### 6. Connect GitHub Actions to AWS
+### 4. Check the cluster
 
-In GitHub, open **Settings → Secrets and variables → Actions → Variables** and add:
-
-- `AWS_REGION` = `ap-south-1`
-- `AWS_ROLE_ARN` = the output of `terraform output -raw github_actions_role_arn`
-
-Then open **Settings → Actions → General → Workflow permissions** and choose **Read and write**.
-
-### 7. First deployment
-
-**Actions → CD → Run workflow**. About 3 minutes later:
-
-```bash
-kubectl -n carelink get pods,ingress
+```powershell
+aws eks update-kubeconfig --region ap-south-1 --name carelink-dev --profile carelink
+kubectl get nodes                        # 3 nodes, Ready
+kubectl -n argocd get applications       # 6 apps, Synced / Healthy after about 10 minutes
 ```
 
-### 8. Try it as a doctor and a patient
+### 5. Connect GitHub and deploy the app
 
-```bash
-./scripts/get-urls.sh                                  # app URL, Argo CD and Grafana logins
-eval "$(terraform -chdir=infra/terraform output -raw doctor_invite_code_cmd)"   # clinic invite code
+Add the two GitHub variables, set the workflow permissions to Read and write, then run Actions → CD → Run workflow. About 8 minutes later:
+
+```powershell
+kubectl -n carelink get pods             # backend, 2 frontends and mongodb Running
+kubectl -n carelink get ingress carelink # ADDRESS is the app URL (http://...)
 ```
 
-1. In one browser, **sign up as a Doctor** with the invite code and a specialty.
-2. In a private window, **sign up as a Patient**. The patient sees only doctors in the sidebar.
-3. Chat and share a photo. The photo lands in the encrypted S3 bucket.
-4. Wait 30 minutes, or delete the cookie, and you're sent back to login.
+The CD bot commits image tags to `main` after each deploy, so pull before you push (`git config pull.rebase true`, then `git pull`). Before committing Terraform changes, run `terraform fmt -recursive infra`; CI checks the formatting.
 
-### 9. Review the audit trail (CloudWatch Logs Insights)
+### 6. Get the doctor invite code
 
-In **CloudWatch → Logs Insights**, select the log group from `terraform output application_log_group` and run:
-
-```
-fields @timestamp, action, outcome, actor_role, actor_id, target_id, source_ip
-| filter log_type = "audit"
-| sort @timestamp desc
-| limit 100
+```powershell
+(aws secretsmanager get-secret-value --region ap-south-1 --secret-id carelink/dev/backend --query SecretString --output text | ConvertFrom-Json).DOCTOR_INVITE_CODE
 ```
 
-```
-# Who opened a given patient's conversations?
-filter log_type = "audit" and action = "messages.read" and target_id = "<patient-id>"
-| stats count() by actor_id, actor_role
-```
+Open the app and sign up as a doctor with this code. Then sign up as a patient in a private browser window and send a message.
 
-```
-# Failed logins and denied access by IP
-filter log_type = "audit" and outcome = "denied"
-| stats count() as attempts by source_ip, action
-| sort attempts desc
-```
+---
 
-To see the PHI bucket activity, look in **CloudTrail → Event history** and the trail's S3 data events.
+## Destroying everything
 
-### 10. Demo the platform
+Kubernetes, not Terraform, creates the load balancer and the disks, so delete them first. If you skip this, `terraform destroy` gets stuck and those resources keep running.
 
-```bash
-kubectl -n carelink delete deployment frontend               # Argo CD self-heals it
-kubectl -n carelink scale deployment backend --replicas=3    # Argo CD reverts drift
-kubectl -n carelink run load --rm -it --image=busybox:1.36 --restart=Never -- \
-  /bin/sh -c "while true; do wget -q -O- http://frontend >/dev/null; done"   # watch: kubectl -n carelink get hpa -w
-```
-
-The NetworkPolicies allow the frontend port, so the load test works. Any pod other than the backend is blocked from MongoDB. Try it:
-
-```bash
-kubectl -n carelink run probe --rm -it --image=busybox:1.36 --restart=Never -- nc -zv -w 3 mongodb 27017
-```
-
-### 11. HTTPS (required before any real patient data)
-
-1. Request a public certificate in **ACM** (same region) for e.g. `carelink.example.com`.
-2. In `helm/carelink/values.yaml` set `ingress.host` and `ingress.certificateArn`, then commit and push.
-3. Point a DNS record at the ALB.
-
-The ALB then serves TLS 1.2+ only, redirects HTTP to HTTPS, and the session cookie is marked `Secure`.
-
-### 12. Destroy everything
+With Git Bash (or on macOS/Linux):
 
 ```bash
 ./scripts/destroy.sh
 ```
 
-The script asks you to type the cluster name, because it **deletes all patient data**. It removes the Argo CD apps (ALB, volumes) and the retained database volume, then runs `terraform destroy`. Afterwards, check *EC2 → Load Balancers* and *EC2 → Volumes*.
+With PowerShell:
+
+```powershell
+$env:AWS_PROFILE = "carelink"
+cd infra\terraform
+kubectl -n argocd delete applications --all --wait=true --timeout=10m
+kubectl delete ingress --all -A --timeout=5m
+kubectl delete pvc --all -A --timeout=5m
+kubectl delete pv --all --timeout=5m
+Start-Sleep -Seconds 60
+# the patient database volume is kept on purpose (reclaimPolicy Retain), so delete it explicitly:
+aws ec2 describe-volumes --region ap-south-1 --filters "Name=tag:Backup,Values=carelink-dev" "Name=status,Values=available" --query "Volumes[].VolumeId" --output text |
+  ForEach-Object { $_ -split "\s+" } | Where-Object { $_ } | ForEach-Object { aws ec2 delete-volume --region ap-south-1 --volume-id $_ }
+terraform destroy
+```
+
+Afterwards, check EC2 → Load Balancers and EC2 → Volumes in `ap-south-1`. The state bucket from `infra/bootstrap` stays. Finally, deactivate the IAM access key you used.
 
 ---
-
-## Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| Pods in `ImagePullBackOff` | Has the CD workflow run? `kubectl -n carelink describe pod <name>` |
-| `carelink-secrets` missing | `kubectl get clustersecretstore,externalsecret -A`; logs of `external-secrets` |
-| Photo upload fails | Backend logs: `kubectl -n carelink logs deploy/backend`. Check that `PHI_BUCKET` is set and the pod identity association exists. |
-| No logs in CloudWatch | `kubectl -n logging logs ds/fluent-bit` |
-| Doctor sign-up rejected | Use the invite code from step 8 |
-| Logged out right after login | HTTP with `certificateArn` set, or HTTPS without it |
-| ALB returns 403 | Blocked by WAF. See the `aws-waf-logs-carelink-dev` log group. |
-| CD fails at "Commit and push" | Workflow permissions must be *Read and write* |
-| `terraform destroy` hangs on the VPC | A load balancer or ENI is left over; delete it in the EC2 console |
-
----
-
-## Known limitations and next steps
-
-See [docs/COMPLIANCE.md](docs/COMPLIANCE.md#known-gaps-before-a-real-production-launch) for the full list. The main ones:
-
-- The backend runs 1 replica: Socket.io keeps online users in memory. Next step: the Redis adapter on ElastiCache.
-- MongoDB runs in the cluster. For production, use MongoDB Atlas (with a BAA) or Amazon DocumentDB.
-- Add MFA for doctors (Amazon Cognito), AWS Config's HIPAA conformance pack and Security Hub, and FHIR integration (AWS HealthLake) for medical records.
 
 ## Local development
 
-See [docs/LOCAL-DEVELOPMENT.md](docs/LOCAL-DEVELOPMENT.md).
+See [docs/LOCAL-DEVELOPMENT.md](docs/LOCAL-DEVELOPMENT.md) (Docker Compose).
 
 ## License
 
