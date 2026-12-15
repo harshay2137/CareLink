@@ -29,6 +29,7 @@ jobs:
     name: Build, scan & push ${{ matrix.service }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false # let each image finish, so one failure does not hide the other
       matrix:
         service: [backend, frontend]
     outputs:
